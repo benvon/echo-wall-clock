@@ -3,10 +3,12 @@ import socket
 import struct
 
 import dbus
+from dbus.mainloop.glib import DBusGMainLoop
 
 from rfcomm import BT_SECURITY, BT_SECURITY_MEDIUM, SOL_BLUETOOTH
 
 
+DBusGMainLoop(set_as_default=True)
 bus = dbus.SystemBus()
 adapter = bus.get_object("org.bluez", "/org/bluez/hci0", follow_name_owner_changes=True)
 props = dbus.Interface(adapter, "org.freedesktop.DBus.Properties")
