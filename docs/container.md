@@ -12,9 +12,12 @@ Debian packages installed at image build time; no Python packages are installed 
 ## Requirements and limits
 
 - Use a Linux host with BlueZ running and a powered-on Bluetooth Classic adapter named `hci0`.
-- Use rootful Docker with container UID 0 mapped to host UID 0. BlueZ's default D-Bus policy
-  grants root access needed by the controller's agent and profile. The run command drops all
-  Linux capabilities and enables `no-new-privileges`.
+- Run Docker commands as a regular host user with access to the rootful Docker daemon. In the
+  tested configuration, the controller runs as container UID 0 mapped to host UID 0, with all
+  Linux capabilities dropped and `no-new-privileges` enabled. The host's BlueZ policy authorizes
+  that identity for the controller's agent and profile.
+- Rootless Docker or an alternate UID mapping changes the host identity seen by D-Bus and file
+  permissions. Validate host networking and BlueZ policy separately for those configurations.
 - Docker Desktop on macOS/Windows does not expose the host's Linux BlueZ system bus or Bluetooth
   kernel socket. Run directly on a Linux host or Raspberry Pi instead.
 - The container uses host networking because Linux rejects direct `AF_BLUETOOTH`/RFCOMM socket
@@ -28,8 +31,8 @@ Debian packages installed at image build time; no Python packages are installed 
 Install/enable BlueZ on the Linux host, then check that its system bus and adapter are ready:
 
 ```bash
-sudo systemctl is-active dbus
-sudo systemctl is-active bluetooth
+systemctl is-active dbus
+systemctl is-active bluetooth
 bluetoothctl show
 ```
 
@@ -43,6 +46,48 @@ busctl --system get-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 Powere
 
 Expect `b true`. If the adapter is off, check `rfkill list bluetooth` and use
 `bluetoothctl power on` on the host. The controller currently requires `hci0`.
+
+### AppArmor on Ubuntu
+
+On a Raspberry Pi 5 running Ubuntu 26.04.1 LTS with Docker Engine 29.10.1 and BlueZ 5.85, the
+stock Docker `docker-default` AppArmor profile denied the system-bus `Hello` call. A separate,
+enforcing profile that retained the default restrictions and added scoped D-Bus and BlueZ
+permissions passed the container probe and the live timer test. AppArmor policy comes from the
+host. On Debian-based Raspberry Pi OS, run the same probe and check the host's policy if it fails.
+The live container test covered Ubuntu.
+[Raspberry Pi OS documentation](https://www.raspberrypi.com/documentation/computers/os.html)
+
+For a D-Bus `AccessDenied` error, check whether the kernel recorded an AppArmor denial.
+
+```sh
+journalctl -k --since '-10 minutes' \
+  --grep 'apparmor="DENIED".*operation="dbus_method_call".*label="docker-default"'
+```
+
+If `docker-default` denied the request, have the host administrator load a separate enforcing
+profile that preserves Docker's restrictions and permits the system-bus handshake, BlueZ adapter
+property access, agent and profile registration, and callbacks. If you use `--fresh`, the profile
+also needs to permit `org.bluez.Adapter1.RemoveDevice` on the adapter. Keep using Docker's default
+profile for other containers. [Docker AppArmor profile documentation](https://docs.docker.com/engine/security/apparmor/#load-and-unload-profiles)
+
+Use the exact name of the loaded profile in place of `echo-wall-clock-bluez` below. With Docker,
+add `--security-opt apparmor=echo-wall-clock-bluez` to both the container probe and the controller
+command. With Compose, create a local `compose.apparmor.yaml` override.
+
+```yaml
+services:
+  controller:
+    security_opt:
+      - apparmor=echo-wall-clock-bluez
+```
+
+Compose keeps `no-new-privileges:true` from the base file. Select the override when running the
+service.
+
+```bash
+docker compose -f compose.yaml -f compose.apparmor.yaml run --rm controller \
+  --address CC:9E:A2:xx:xx:xx --timer 3 --listen 200
+```
 
 ## Run with Docker
 
@@ -95,12 +140,32 @@ shows `Address family not supported` or `Protocol not supported`, check host net
 host kernel's Bluetooth/RFCOMM support. On hosts that ship RFCOMM as a module, run
 `sudo modprobe rfcomm` on the host.
 
+### Private logs for a non-root host user
+
+With capabilities dropped, container UID 0 needs write permission on a directory owned by the
+regular host user. Use these commands for a new `./logs` directory owned by the account that
+will read the logs. On Ubuntu and Raspberry Pi OS, the `acl` package provides `setfacl` and
+`getfacl`. An administrator can install it once with `sudo apt install acl`.
+
+```bash
+HOST_UID="$(id -u)"
+mkdir -p -m 700 ./logs
+setfacl -m 'u:0:rwx,g::---,o::---' ./logs
+setfacl -d -m "u::rwx,u:${HOST_UID}:r-x,g::---,o::---" ./logs
+getfacl ./logs
+```
+
+The access ACL lets container UID 0 write to the directory. The default ACL gives the host
+account read access to new root-owned log files. On an existing directory, inspect `getfacl`
+for any other named entries before using it and check older log files separately. On the Ubuntu
+Pi, a container with all capabilities dropped wrote a log, the non-root operator read it, and
+an unrelated UID was denied.
+
 Run the controller with a persistent log directory. Replace the example address with your clock's
 Bluetooth address. For an initial pairing, put the clock in pairing mode by holding its button
 until the LED flashes amber. Add `--fresh` only when you intend to remove an existing pairing.
 
 ```bash
-mkdir -p -m 700 "$PWD/logs"
 docker run --rm -it \
   --network host \
   --mount type=bind,src=/run/dbus/system_bus_socket,dst=/run/dbus/system_bus_socket,readonly \
@@ -113,12 +178,12 @@ docker run --rm -it \
 
 ## Run with Docker Compose
 
-From the repository root on the Linux host, create the logs directory and build the image with
-the included [`compose.yaml`](../compose.yaml). Compose stops if either the host system bus socket
-or `./logs` is missing. Run without arguments to display the controller's help.
+From the repository root on the Linux host, [set up private logs](#private-logs-for-a-non-root-host-user),
+then build the image with the included [`compose.yaml`](../compose.yaml). Compose stops if either
+the host system bus socket or `./logs` is missing. Run without arguments to display the
+controller's help.
 
 ```bash
-mkdir -p -m 700 ./logs
 docker compose build controller
 docker compose run --rm controller
 ```
