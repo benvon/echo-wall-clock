@@ -34,12 +34,31 @@ Once you have the address, you can let that pairing window expire.
 
 From the repository root, copy [the example configuration](../.env.example) if you do not
 already have a `.env` file. Set `CLOCK_ADDRESS` to the clock's address and `CLOCK_TZ` to
-your IANA time zone, such as `America/Chicago`. Set `COMPOSE_FILE` to
-`compose.yaml:compose.sync.yaml` to enable the service settings. Leave `CLOCK_SYNC_SECONDS`
-at 1800 for a 30-minute interval.
+your IANA time zone, such as `America/Chicago`. Leave `CLOCK_SYNC_SECONDS` at 1800 for a
+30-minute interval.
 
 ```sh
 test -e .env || cp .env.example .env
+```
+
+### How Compose assembles the service
+
+Compose reads `COMPOSE_FILE` from `.env` and merges the colon-separated files from left to
+right on Linux. Each file configures the same `controller` service. The example selects
+the first two files. Add the third only after [loading the dedicated AppArmor profile](#enable-a-dedicated-apparmor-profile).
+[Docker Compose merge documentation](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/)
+
+| File | What it contributes |
+| --- | --- |
+| [`compose.yaml`](../compose.yaml) | Base image, host networking, D-Bus and log mounts, and container security options. |
+| [`compose.sync.yaml`](../compose.sync.yaml) | Clock address, time zone, sync interval, and restart policy for continuous operation. |
+| [`compose.apparmor.yaml`](../compose.apparmor.yaml) | Adds `apparmor=echo-wall-clock-bluez` to `security_opt` to select the profile already loaded on the host. |
+
+If you kept an existing `.env`, set this line to enable continuous synchronization with the
+host's default Docker security profile.
+
+```dotenv
+COMPOSE_FILE=compose.yaml:compose.sync.yaml
 ```
 
 Create a private log directory as the same regular account that will run Docker and read
@@ -141,11 +160,26 @@ generated policy before installing it.
 )
 ```
 
-Set this line in `.env` to use the dedicated profile for the controller, then rerun the
-container probe in step 3.
+**Loading the policy makes it available to Docker. Selecting it in Compose applies it to the
+controller.** After loading the policy, replace the `COMPOSE_FILE` line in `.env` with the
+three-file version.
 
 ```dotenv
 COMPOSE_FILE=compose.yaml:compose.sync.yaml:compose.apparmor.yaml
+```
+
+Check the merged configuration before rerunning the container probe in step 3.
+
+```sh
+docker compose config | grep -F 'apparmor=echo-wall-clock-bluez'
+```
+
+Expect `- apparmor=echo-wall-clock-bluez`. If the controller is already running, apply the
+new configuration with `docker compose up -d controller`. To check the profile on the
+running container, inspect its security options.
+
+```sh
+docker inspect --format '{{json .HostConfig.SecurityOpt}}' "$(docker compose ps -q controller)"
 ```
 
 The host's AppArmor service can load the installed policy at boot. Docker's default
