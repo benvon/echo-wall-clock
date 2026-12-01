@@ -51,6 +51,8 @@ sudo python3 pi_echo.py --address CC:9E:A2:xx:xx:xx --fresh --timer 3 --listen 2
 Requires `python3-dbus` and `python3-gi`. Writing to the clock's OTA channel (RFCOMM 2) is never
 needed and not supported.
 
+For a Linux Docker image and host Bluetooth setup, see [container usage](docs/container.md).
+
 ## Disclaimer
 
 Unofficial, not affiliated with or endorsed by Amazon. Alexa and Echo are Amazon trademarks. The

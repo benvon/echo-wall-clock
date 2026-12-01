@@ -12,7 +12,6 @@ import argparse
 import json
 import os
 import socket
-import struct
 import threading
 import random
 import time
@@ -26,11 +25,11 @@ from dbus.mainloop.glib import DBusGMainLoop
 from gi.repository import GLib
 
 import agt
+import rfcomm
 
 BLUEZ = "org.bluez"
 AGENT_PATH = "/piecho/agent"
 DATA_CHANNEL = 4
-SOL_BLUETOOTH, BT_SECURITY, BT_SECURITY_MEDIUM = 274, 4, 2
 LOG_DIR = Path(__file__).parent / "logs"
 
 
@@ -198,30 +197,17 @@ def main():
     print(f"Connecting RFCOMM channel {DATA_CHANNEL} with encryption (clock must be flashing)...")
     result = {}
 
-    def connect():
-        end = time.time() + args.search
-        while time.time() < end:
-            s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
-            s.setsockopt(SOL_BLUETOOTH, BT_SECURITY, struct.pack("BB", BT_SECURITY_MEDIUM, 0))
-            s.settimeout(40)
-            try:
-                s.connect((args.address, DATA_CHANNEL))
-                result["sock"] = s
-                return
-            except OSError as e:
-                result["last_error"] = str(e)
-                print(f"  connect failed ({e}); retrying...")
-                s.close()
-                time.sleep(1)
-        result["done"] = True
-
-    threading.Thread(target=connect, daemon=True).start()
+    threading.Thread(
+        target=rfcomm.connect_rfcomm,
+        args=(args.address, DATA_CHANNEL, args.search, result),
+        daemon=True,
+    ).start()
     ctx = GLib.MainContext.default()
     while "sock" not in result and "done" not in result:
         ctx.iteration(False)
         time.sleep(0.02)
     if "sock" not in result:
-        raise SystemExit(f"Could not connect: {result.get('last_error')}")
+        raise SystemExit(f"Could not connect: {result.get('last_error', 'search timed out')}")
     sock = result["sock"]
     print("Connected (paired + encrypted).")
     log("connect", channel=DATA_CHANNEL)
