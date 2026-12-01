@@ -24,7 +24,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Validate Compose example
-        run: docker compose config --quiet
+        env:
+          CLOCK_ADDRESS: '00:11:22:33:44:55'
+          CLOCK_TZ: UTC
+        run: |
+          docker compose config --quiet
+          docker compose -f compose.yaml -f compose.sync.yaml -f compose.apparmor.yaml config --quiet
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - name: Set up Docker Buildx
