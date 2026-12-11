@@ -8,7 +8,7 @@ import sys
 import tempfile
 import types
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 import agt
 
@@ -42,10 +42,17 @@ def import_pi_echo_without_system_dbus():
         "gi": gi,
         "gi.repository": repository,
     }
-    with patch.dict(sys.modules, modules):
+    replaced_names = (*modules, "pi_echo")
+    original_modules = {name: sys.modules[name] for name in replaced_names if name in sys.modules}
+    sys.modules.update(modules)
+    try:
         sys.modules.pop("pi_echo", None)
-        module = importlib.import_module("pi_echo")
-    return module
+        return importlib.import_module("pi_echo")
+    finally:
+        # Keep real dependencies imported by pi_echo, including zoneinfo on Python 3.9.
+        for name in replaced_names:
+            sys.modules.pop(name, None)
+        sys.modules.update(original_modules)
 
 
 pi_echo = import_pi_echo_without_system_dbus()
